@@ -219,6 +219,9 @@ runtime\python.exe tools\validate_studyhub_docx.py 作业_js.docx
 原样导入，只用一个影子 `docx` 模块替掉 python-docx，然后跑它自己的 `detect` / `extract`。
 输出会告诉你：命中哪个插件、解析出几道、题型分布、有没有空答案。
 
+> 前置条件：把 study-hub 仓库的 `tools/` 目录复制到本项目的 `_gh/studyhub/tools`
+> （或作为第二个参数传入它的路径）。`_gh/` 不进 Git，属于本地验证环境。
+
 实测（`OCS题库_2026-12-06.json`，194 题）：
 
 ```

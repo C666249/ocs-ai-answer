@@ -101,7 +101,15 @@ def main() -> int:
     path = sys.argv[1]
     tools_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), '..', '_gh', 'studyhub', 'tools')
-    plugins = load_plugins(os.path.abspath(tools_dir))
+    tools_dir = os.path.abspath(tools_dir)
+    if not os.path.exists(os.path.join(tools_dir, 'plugins', 'exam.py')):
+        print('找不到 study-hub 的解析插件: %s' % tools_dir)
+        print('这个验证器要跑 study-hub 自己的正则，所以需要它的源码：')
+        print('  1) 把 https://github.com/C666249/study-hub 里的 tools/ 目录')
+        print('     复制到 %s' % tools_dir)
+        print('  2) 或者直接把 study-hub/tools 的路径作为第二个参数传入')
+        return 2
+    plugins = load_plugins(tools_dir)
 
     doc = Document(path)
     print('段落数: %d' % len(doc.paragraphs))
