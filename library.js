@@ -3,6 +3,7 @@
   const status = byId('status');
   const list = byId('list');
   let assignments = [];
+  let loadedList = false;
   let offset = 0;
 
   function append(parent, tag, text) {
@@ -91,8 +92,17 @@
       button.disabled = false;
     }
   });
-  request('assignments').then(items => {
-    assignments = items;
-    render();
-  }).catch(error => { status.textContent = error.message; });
+  async function refresh() {
+    try {
+      const items = await request('assignments');
+      if (loadedList && JSON.stringify(items) === JSON.stringify(assignments)) return;
+      assignments = items;
+      loadedList = true;
+      render();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }
+  window.addEventListener('focus', refresh);
+  refresh();
 })();
