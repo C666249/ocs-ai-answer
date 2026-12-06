@@ -37,6 +37,8 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from bank_archive import AssignmentArchive
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
@@ -1162,6 +1164,16 @@ color:#666;margin-left:6px;font-weight:400}
 <h1>OCS AI 题库</h1>
 <div class="sub">服务运行中 · 模型 <code>__MODEL__</code> · <span id="health" class="ok">检查中…</span></div>
 
+<section class="card" id="local-library" aria-labelledby="library-title">
+<h2 id="library-title">本地作业题库</h2>
+<label>搜索科目或作业 <input id="library-search" type="search"></label>
+<p id="library-status" class="hint" role="status"></p>
+<div id="library-list"></div>
+<details><summary>历史题库（未分作业）</summary><div id="library-history"></div>
+<button type="button" id="library-history-more" class="ghost">加载历史题目</button></details>
+</section>
+<script src="/library.js" defer></script>
+
 <h2>第 0 步｜大模型 API key <span id="keyBadge"></span></h2>
 
 <div class="card" id="keyCard">
@@ -1603,17 +1615,23 @@ class Handler(BaseHTTPRequestHandler):
         pass  # 关掉默认逐请求日志，避免刷屏
 
     # ---------- 工具
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", attachment=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False)
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
+        if self.path.startswith("/library/"):
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+        else:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+        if attachment:
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(attachment, safe=""))
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -1663,6 +1681,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             html = INDEX_HTML.replace("__MODEL__", str(CFG.get("llm", {}).get("model", "-")))
             return self._send(200, html, "text/html; charset=utf-8")
+        if path == "/library.js":
+            with open(os.path.join(BASE_DIR, "library.js"), encoding="utf-8") as source:
+                return self._send(200, source.read(), "text/javascript; charset=utf-8")
+        if path.startswith("/library/"):
+            return self._library(path, p)
         if path in ("/install.user.js", "/ocs.user.js", "/install.bank.user.js"):
             # 指定版本：/install.bank.user.js?v=OCS题库助手_v2.3.0.user.js
             want = (p.get("v") or "").strip()
@@ -1915,6 +1938,42 @@ class Handler(BaseHTTPRequestHandler):
             options = p.get("options") or ""
             return self._send(200, answer_question(title, qtype, options))
         return self._send(404, {"code": 0, "msg": "not found"})
+
+    def _library(self, path, params):
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin", "")
+        if not re.fullmatch(r"(?:localhost|127\.0\.0\.1)(?::\d+)?", host) or origin not in ("", "http://" + host):
+            return self._send(403, {"ok": False, "msg": "题库仅供本机使用"})
+        archive = AssignmentArchive(os.path.join(DATA_DIR, "assignments.db"))
+        try:
+            if path == "/library/assignments" and self.command == "POST":
+                if self.headers.get("X-OCS-Archive") != "1":
+                    return self._send(403, {"ok": False, "msg": "请从题库助手保存作业"})
+                key = archive.save(json.loads(params.get("assignment", "null")),
+                                   json.loads(params.get("items", "null")),
+                                   json.loads(params.get("diagnostics", "null")))
+                return self._send(200, {"ok": True, "id": key})
+            if self.command != "GET":
+                return self._send(405, {"ok": False, "msg": "不支持此请求方式"})
+            if path == "/library/assignments":
+                return self._send(200, archive.list())
+            if path == "/library/history":
+                offset = max(0, int(params.get("offset", 0)))
+                return self._send(200, bank_list(50, offset))
+            match = re.fullmatch(r"/library/assignments/([a-f0-9]{24})(/export)?", path)
+            if match:
+                record = archive.get(match[1])
+                if record:
+                    filename = None
+                    if match[2]:
+                        meta = record["assignment"]
+                        filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', meta['course'] + '-' + meta['title'])[:120] + '.ocs.json'
+                    return self._send(200, record, attachment=filename)
+            return self._send(404, {"ok": False, "msg": "找不到这次作业"})
+        except (ValueError, TypeError) as error:
+            return self._send(400, {"ok": False, "msg": str(error)})
+        except sqlite3.Error:
+            return self._send(500, {"ok": False, "msg": "本地作业数据库暂时不可用，请重试"})
 
     def do_POST(self):
         self.do_GET()

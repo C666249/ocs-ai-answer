@@ -27,38 +27,27 @@ key **只填这一次**：保存后页面变成绿色「✓ 已配置」，输�
 ```
 1-双击启动.bat                     启动器（CRLF 换行，cmd 才能正确解析）
 server.py                          本地服务：路由、题库匹配、选项重映射、缓存
-OCS题库助手.user.js                 抓答案 + 切换答题路线 + 导出 JSON / DOCX
+OCS题库助手.user.js                 抓答案、确认作业信息、存档、切换答题路线
+bank_archive.py                    按作业保存抓取结果
+library.js                         启动页上的本地作业题库
 ocs-题库配置.json                   要粘进 OCS 面板的题库配置
-docs/STUDY-HUB-DOCX-SPEC.md        可导入 docx 的格式规范（给 AI 看的转换标准）
+docs/STUDY-HUB-DOCX-SPEC.md        旧版 Word 转换规范
 tools/export_bank_text.py          把题库导出成人能读的 txt（核对答案原文）
 tools/json_to_studyhub_docx.py     题库 JSON → study-hub 可导入 docx
 tools/validate_studyhub_docx.py    用 study-hub 真实插件验证 docx 能不能导入
-tools/test_docx_js.js              抽出脚本里的 docx 生成代码做离线验证
 config.example.json                配置模板（key 留空）
 ```
 
-## 导出：JSON 与 DOCX
+## 本地作业题库
 
-题库助手面板的「导出 ▾」是两个入口：
+1. 双击 `1-双击启动.bat`，打开 [OCS 本地启动页](http://127.0.0.1:8321/#local-library)。首次升级时，点击页面上的「安装题库助手」，在 ScriptCat 确认更新到 2.6.0 或更新版本。
+2. 打开已批阅作业，在题库助手点击「抓本页答案」。确认科目、标题和可选的作业次数后，点击「确认入库」。
+3. 回到原启动页的「本地作业题库」，按科目或标题查找。展开作业可核对题目、选项、平台答案和抓取时间，点击「导出本次 JSON」。
+4. 给 AI 这份 `.ocs.json` 和 [Study Hub JSON 导入规范](https://github.com/C666249/study-hub/blob/master/docs/question-bank-import.md)。AI 按选项原文对位答案，补写解析，并交付 `.studyhub.json`。在 Study Hub 首页使用「导入题库」。
 
-| 出口 | 内容 | 用途 |
-|---|---|---|
-| **JSON** | 整个题库 | 给本服务的「本地优先」路线用，也可换电脑带走 |
-| **DOCX** | **本次抓取**那一批题（没抓过则退化为整库） | 导入 [study-hub] 刷题/复习 |
+`.ocs.json` 使用 `format: "ocs.assignment"` 和 `version: 1`。`assignment` 包含稳定 ID、科目、标题、次数和抓取时间。`items` 包含顺序、原题干、题型、原选项、平台答案、正确选项原文和需核对标记。`captureDiagnostics` 记录抓取时的重复和漏解析数量。不同作业独立保存，重复抓同一个作业时刷新该次作业的内容。平台没有可识别的作业标识时，按科目、标题和次数匹配。
 
-DOCX 在浏览器里现场生成（手写 zip，不依赖任何外部库），格式严格对齐 study-hub 的
-`tools/plugins/exam.py`，实测 194 道题 **194/194** 被它解析、答案零偏差。
-
-**为什么还要一份规范**：study-hub 的导入靠正则，版式差一点就「整份 0 道题」。
-所以仓库里放了 `docs/STUDY-HUB-DOCX-SPEC.md`——把这套格式写成可执行的规则，
-以后你有别的 Word/PDF 想导入，把那份文档连同原文一起发给任何 AI，它就能产出合规文件。
-
-自检两条命令：
-
-```bat
-runtime\python.exe tools\json_to_studyhub_docx.py 题库.json -o 作业.docx
-runtime\python.exe tools\validate_studyhub_docx.py 作业.docx
-```
+启动页也能查看未分作业的历史题库。插件的整库 JSON 导出继续用于迁移答题索引。作业归档保存在 `data/assignments.db`，备份时可与 `data/bank.db` 一起复制。
 
 ## 两条路线
 
