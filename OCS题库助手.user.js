@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         OCS 题库助手 · 抓答案 + 路线切换
 // @namespace    ocsai.local.bank
-// @version      2.4.0
-// @description  在「已批阅 / 查看答案」页面抓取题目与正确答案存入浏览器本地题库；答题前可一键切换 AI优先 / 本地+AI兜底 / 仅本地
+// @version      2.5.0
+// @description  在「已批阅 / 查看答案」页面抓取题目与正确答案存入浏览器本地题库；答题前可一键切换 AI优先 / 本地+AI兜底 / 仅本地；导出支持 JSON（本地题库）与 DOCX（导入 study-hub）
 // @author       local
 // @match        *://*.chaoxing.com/*
 // @match        *://*.edu.cn/*
@@ -45,7 +45,7 @@
     { k: 'bank_only', n: '仅本地',    d: '只用本地题库，没有就留空' }
   ];
 
-  var state = { bank: [], mode: 'ai_only', open: false, busy: false, lastMiss: null };
+  var state = { bank: [], mode: 'ai_only', open: false, busy: false, lastMiss: null, lastBatch: null };
 
   // ---------------- 基础
   function api(method, path, body) {
@@ -157,7 +157,20 @@
     + '.' + P + '-df button{border:none;border-radius:8px;padding:9px 18px;font-size:13.5px;'
     + 'cursor:pointer;font-family:inherit}'
     + '.' + P + '-df .ok{background:#1a1a1a;color:#fff}'
-    + '.' + P + '-df .no{background:#f2f2f2;color:#333}';
+    + '.' + P + '-df .no{background:#f2f2f2;color:#333}'
+    // 导出悬浮菜单：鼠标移上去展开，点按钮也能展开（触屏）
+    + '.' + P + '-expwrap{flex:1;position:relative;display:flex}'
+    + '.' + P + '-expwrap>button{flex:1;border:none;border-radius:7px;padding:8px 4px;font-size:12.5px;'
+    + 'cursor:pointer;font-family:inherit;background:#f3f3f3;color:#333}'
+    + '.' + P + '-menu{display:none;position:absolute;left:-6px;right:-6px;bottom:calc(100% + 7px);'
+    + 'background:#fff;border:1px solid #e6e6e6;border-radius:9px;box-shadow:0 8px 26px rgba(0,0,0,.18);'
+    + 'overflow:hidden;z-index:6}'
+    + '.' + P + '-expwrap:hover .' + P + '-menu,.' + P + '-expwrap.open .' + P + '-menu{display:block}'
+    + '.' + P + '-menu button{display:block;width:100%;text-align:left;border:none;background:#fff;'
+    + 'padding:8px 10px;font-size:12px;line-height:1.35;cursor:pointer;font-family:inherit;color:#1a1a1a}'
+    + '.' + P + '-menu button:hover{background:#f5f7f6}'
+    + '.' + P + '-menu small{display:block;color:#999;font-size:10.5px;margin-top:2px;font-weight:400}'
+    + '.' + P + '-menu b{font-weight:600}';
 
   function injectCss() {
     if (document.getElementById(P + '-style')) return;
@@ -387,6 +400,8 @@
   // ---------------- 预览 + 入库
   function preview(items, diag) {
     diag = diag || {};
+    // 记住「本次抓取」这一批，供导出 DOCX 用（不污染整库导出）
+    state.lastBatch = items.slice(0);
     var mask = document.createElement('div');
     mask.className = P + '-mask';
 
@@ -511,6 +526,351 @@
     });
   }
 
+  // ---------------- DOCX 导出：现场生成 study-hub 能直接导入的「真题卷」docx
+  // 规则全部来自 study-hub/tools/plugins/exam.py + base.py，
+  // 说明见仓库 docs/STUDY-HUB-DOCX-SPEC.md。纯 JS 手写 zip，不依赖任何外部库。
+  /* ===== DOCX-BEGIN ===== */
+  var DH_LETTERS = 'ABCDE';
+  var DH_BAD_OPT = ['正确', '错误', '对', '错', ''];
+
+  function dhNorm(s) {
+    return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  }
+
+  // 题干/选项里不能出现「简略解析 / 详细解释 / A. 这种片段」，否则解析器会提前切断
+  function dhSanBody(s) {
+    s = dhNorm(s)
+      .replace(/简略解析/g, '简 略 解 析').replace(/简单解析/g, '简 单 解 析')
+      .replace(/详细解释/g, '详 细 解 释').replace(/详细解析/g, '详 细 解 析')
+      .replace(/详解/g, '详 解');
+    s = s.replace(/([A-Ea-e])\s*[.\uFF0E\u3001]\s*/g, function (m, l) { return l + '\u00B7'; });
+    return s.trim();
+  }
+
+  function dhSanOpt(s) {
+    s = dhSanBody(s);
+    if (DH_BAD_OPT.indexOf(s) >= 0) s += '\u3002';
+    return s;
+  }
+
+  function dhLetters(a) {
+    var s = String(a == null ? '' : a).toUpperCase().replace(/[^A-E]/g, '');
+    var seen = {}, out = '', i;
+    for (i = 0; i < s.length; i++) { if (!seen[s[i]]) { seen[s[i]] = 1; out += s[i]; } }
+    return out.split('').sort().join('');
+  }
+
+  function dhType(it) {
+    var t = dhNorm(it && it.type), letters = dhLetters(it && it.answer);
+    if (t === 'judge' || t === 'judgement') return 'judge';
+    if (t === 'multiple' || t.indexOf('\u591A') >= 0) return 'multiple';
+    if (t === 'single') return letters.length > 1 ? 'multiple' : 'single';
+    if (t.indexOf('\u5224') >= 0) return 'judge';
+    if (!((it && it.options) || []).length) return 'judge';
+    return letters.length > 1 ? 'multiple' : 'single';
+  }
+
+  function dhJudge(ans, it) {
+    var a = dhNorm(ans);
+    if (a === '正确' || a === '对' || a === '是' || a === '√' || a === 'T' || a === 'true') return '正确';
+    if (a === '错误' || a === '错' || a === '否' || a === '×' || a === 'F' || a === 'false') return '错误';
+    var L = dhLetters(a), opts = (it && it.options) || [], i;
+    if (L === 'A') return '正确';
+    if (L === 'B' || L === 'AB') return '错误';
+    for (i = 0; i < opts.length; i++) {
+      var t = dhNorm(opts[i][1]);
+      if (L.indexOf(String(opts[i][0]).toUpperCase()) >= 0 && (t === '正确' || t === '错误')) return t;
+    }
+    return a.indexOf('正确') >= 0 ? '正确' : '错误';
+  }
+
+  // 规整成 study-hub 需要的最小结构；题序按 单选→多选→判断 分组
+  function dhNormalize(items) {
+    var out = [], warns = [], i, j, k, m;
+    for (i = 0; i < (items || []).length; i++) {
+      var it = items[i];
+      if (!it || typeof it !== 'object') continue;
+      var title = dhSanBody(it.title || it.question || '');
+      if (title.length < 4) { warns.push('第 ' + (i + 1) + ' 条题干太短，已跳过'); continue; }
+      var qtype = dhType(it), opts = [], raw = it.options || [], over = 0;
+      if (qtype !== 'judge') {
+        for (j = 0; j < raw.length; j++) {
+          var o = raw[j];
+          if (!o || o.length < 2) continue;
+          var L = String(o[0]).trim().toUpperCase();
+          var T = dhSanOpt(o[1]);
+          if (DH_LETTERS.indexOf(L) < 0) { if (T) over++; continue; }
+          if (!T) continue;
+          opts.push([L, T]);
+        }
+        if (over) warns.push('第 ' + (i + 1) + ' 条有 ' + over + ' 个超出 A–E 的选项，study-hub 存不下，已丢弃');
+        var seq = [];
+        for (k = 0; k < DH_LETTERS.length; k++) {
+          var hit = null;
+          for (m = 0; m < opts.length; m++) { if (opts[m][0] === DH_LETTERS[k]) { hit = opts[m]; break; } }
+          if (hit) seq.push(hit); else break;
+        }
+        if (opts.length > seq.length) warns.push('第 ' + (i + 1) + ' 条选项超出 A–E 或断号，已截断');
+        opts = seq;
+        if (opts.length < 2) { warns.push('第 ' + (i + 1) + ' 条选项不足 2 个，按判断题处理'); qtype = 'judge'; opts = []; }
+      }
+      var answer;
+      if (qtype === 'judge') {
+        answer = dhJudge(it.answer, it);
+      } else {
+        var avail = '', lt = dhLetters(it.answer).split('');
+        for (k = 0; k < opts.length; k++) avail += opts[k][0];
+        lt = lt.filter(function (c) { return avail.indexOf(c) >= 0; }).join('');
+        if (!lt) { warns.push('第 ' + (i + 1) + ' 条答案与选项对不上，已跳过'); continue; }
+        answer = lt;
+        if (qtype === 'single' && answer.length > 1) qtype = 'multiple';
+      }
+      out.push({ type: qtype, title: title, options: opts, answer: answer });
+    }
+    return { questions: out, warns: warns };
+  }
+
+  // 逐项分析：正确项写「X. 正确。」，解析器据此反推 answer
+  function dhExplain(q) {
+    if (q.type === 'judge') {
+      return q.answer === '正确'
+        ? 'A. 正确。与标准答案一致。 B. 错误。与标准答案不符。'
+        : 'A. 错误。与标准答案不符。 B. 正确。与标准答案一致。';
+    }
+    var parts = [], i;
+    for (i = 0; i < q.options.length; i++) {
+      var L = q.options[i][0];
+      parts.push(L + '. ' + (q.answer.indexOf(L) >= 0
+        ? '正确。此项与标准答案一致。'
+        : '错误。此项与标准答案不符。'));
+    }
+    return parts.join(' ');
+  }
+
+  function dhDetail(q) {
+    if (q.type === 'judge') return '本题答案为「' + q.answer + '」。判断题只需判断命题是否成立。';
+    var right = [], i;
+    for (i = 0; i < q.options.length; i++) {
+      if (q.answer.indexOf(q.options[i][0]) >= 0) right.push(q.options[i][1]);
+    }
+    return '本题答案为 ' + q.answer + '。正确项：' + right.join('；') + '。';
+  }
+
+  function dhParas(questions, title) {
+    var paras = [], i, g;
+    if (title) {
+      var t = dhNorm(title)
+        .replace(/^[一二三四五六七八九十]+[、.]\s*/, '')
+        .replace(/判断题/g, '判断').replace(/多项选择/g, '多选');
+      if (t) paras.push([t, true]);
+    }
+    var groups = [['single', '一、单项选择题'], ['multiple', '二、多项选择题'], ['judge', '三、判断题']];
+    var n = 0;
+    for (g = 0; g < groups.length; g++) {
+      var type = groups[g][0], bucket = [];
+      for (i = 0; i < questions.length; i++) if (questions[i].type === type) bucket.push(questions[i]);
+      if (!bucket.length) continue;
+      paras.push([groups[g][1], true]);
+      for (i = 0; i < bucket.length; i++) {
+        var q = bucket[i];
+        n++;
+        var head;
+        if (type === 'judge') {
+          head = '题目' + n + '. ' + q.title;
+        } else {
+          var os = [], k;
+          for (k = 0; k < q.options.length; k++) os.push(q.options[k][0] + '\uFF0E' + q.options[k][1]);
+          head = '题目' + n + '. ' + q.title + ' ' + os.join(' ');
+        }
+        paras.push([head, true]);
+        paras.push(['简略解析 ' + dhExplain(q), true]);
+        paras.push(['详细解释 ' + dhDetail(q), true]);
+      }
+    }
+    return paras;
+  }
+
+  var DH_CT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    + '<Default Extension="xml" ContentType="application/xml"/>'
+    + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    + '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+    + '</Types>';
+  var DH_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+    + '</Relationships>';
+  var DH_DOCRELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+    + '</Relationships>';
+  var DH_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    + '<w:docDefaults><w:rPrDefault><w:rPr>'
+    + '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="\u5B8B\u4F53"/>'
+    + '<w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>'
+    + '</w:rPr></w:rPrDefault></w:docDefaults>'
+    + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+    + '</w:styles>';
+
+  function dhXmlEsc(s) {
+    return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      .replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c];
+      });
+  }
+
+  function dhDocXml(paras) {
+    var body = '', i;
+    for (i = 0; i < paras.length; i++) {
+      var rpr = paras[i][1] ? '<w:rPr><w:b/><w:bCs/></w:rPr>' : '';
+      body += '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="300" w:lineRule="auto"/></w:pPr>'
+        + '<w:r>' + rpr + '<w:t xml:space="preserve">' + dhXmlEsc(paras[i][0]) + '</w:t></w:r></w:p>';
+    }
+    body += '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+      + '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>';
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + '<w:body>' + body + '</w:body></w:document>';
+  }
+
+  function dhUtf8(str) {
+    var out = [], i, c, c2, cp;
+    for (i = 0; i < str.length; i++) {
+      c = str.charCodeAt(i);
+      if (c < 0x80) { out.push(c); }
+      else if (c < 0x800) { out.push(0xC0 | (c >> 6), 0x80 | (c & 63)); }
+      else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str.length) {
+        c2 = str.charCodeAt(i + 1);
+        cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+        i++;
+        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      } else { out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+    }
+    return new Uint8Array(out);
+  }
+
+  var DH_CRC = (function () {
+    var t = [], n, c, k;
+    for (n = 0; n < 256; n++) {
+      c = n;
+      for (k = 0; k < 8; k++) { c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); }
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function dhCrc32(buf) {
+    var c = 0xFFFFFFFF, i;
+    for (i = 0; i < buf.length; i++) { c = DH_CRC[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // 只做「存储」不压缩的 zip：Word / python-docx 都能正常读
+  function dhZip(files) {
+    var parts = [], central = [], offset = 0, i;
+    var now = new Date();
+    var dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+    var dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+    function u16(v) { return [v & 0xFF, (v >>> 8) & 0xFF]; }
+    function u32(v) { return [v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, (v >>> 24) & 0xFF]; }
+
+    for (i = 0; i < files.length; i++) {
+      var name = dhUtf8(files[i].name), data = files[i].bytes, crc = dhCrc32(data);
+      var lh = new Uint8Array([].concat(
+        [0x50, 0x4B, 0x03, 0x04], u16(20), u16(0x0800), u16(0), u16(dosTime), u16(dosDate),
+        u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0)));
+      parts.push(lh, name, data);
+      central.push({ name: name, crc: crc, size: data.length, offset: offset });
+      offset += lh.length + name.length + data.length;
+    }
+
+    var cd = [], cdSize = 0;
+    for (i = 0; i < central.length; i++) {
+      var c = central[i];
+      var ch = new Uint8Array([].concat(
+        [0x50, 0x4B, 0x01, 0x02], u16(20), u16(20), u16(0x0800), u16(0), u16(dosTime), u16(dosDate),
+        u32(c.crc), u32(c.size), u32(c.size), u16(c.name.length), u16(0), u16(0), u16(0), u16(0),
+        u32(0), u32(c.offset)));
+      cd.push(ch, c.name);
+      cdSize += ch.length + c.name.length;
+    }
+    var eocd = new Uint8Array([].concat(
+      [0x50, 0x4B, 0x05, 0x06], u16(0), u16(0), u16(central.length), u16(central.length),
+      u32(cdSize), u32(offset), u16(0)));
+
+    var all = parts.concat(cd, [eocd]);
+    var total = 0, j;
+    for (j = 0; j < all.length; j++) total += all[j].length;
+    var out = new Uint8Array(total), pos = 0;
+    for (j = 0; j < all.length; j++) { out.set(all[j], pos); pos += all[j].length; }
+    return out;
+  }
+
+  function dhBuildBlob(items, title) {
+    var norm = dhNormalize(items);
+    if (!norm.questions.length) throw new Error(norm.warns[0] || '没有可用题目');
+    var zip = dhZip([
+      { name: '[Content_Types].xml', bytes: dhUtf8(DH_CT) },
+      { name: '_rels/.rels', bytes: dhUtf8(DH_RELS) },
+      { name: 'word/_rels/document.xml.rels', bytes: dhUtf8(DH_DOCRELS) },
+      { name: 'word/styles.xml', bytes: dhUtf8(DH_STYLES) },
+      { name: 'word/document.xml', bytes: dhUtf8(dhDocXml(dhParas(norm.questions, title))) }
+    ]);
+    return {
+      blob: new Blob([zip], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }),
+      count: norm.questions.length,
+      warnings: norm.warns
+    };
+  }
+  /* ===== DOCX-END ===== */
+
+  function saveBlob(blob, name) {
+    var a = document.createElement('a');
+    var url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+      if (a.parentNode) a.parentNode.removeChild(a);
+    }, 4000);
+  }
+
+  function dateStamp() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  function docTitle() {
+    var t = dhNorm(document.title || '');
+    t = t.replace(/[|｜—\-_].{0,24}$/, '').replace(/[【\[].{0,16}[】\]]/g, '').trim();
+    if (/^(?:学习通|超星|智慧树|知到|中国大学MOOC|雨课堂|云课堂)/.test(t) && t.length > 14) t = '';
+    return t.slice(0, 40);
+  }
+
+  function exportJson() {
+    var blob = new Blob([JSON.stringify(state.bank, null, 2)], { type: 'application/json' });
+    saveBlob(blob, 'OCS题库_' + dateStamp() + '.json');
+  }
+
+  function exportDocx() {
+    var items = (state.lastBatch && state.lastBatch.length) ? state.lastBatch : state.bank;
+    if (!items.length) { toast('还没有题目可导出，先抓一次本页答案', true); return; }
+    var title = docTitle();
+    try {
+      var r = dhBuildBlob(items, title);
+      saveBlob(r.blob, (title || 'OCS作业') + '_' + dateStamp() + '.docx');
+      var extra = (state.lastBatch && state.lastBatch.length) ? '本次抓取' : '整库';
+      toast('已导出 docx：' + r.count + ' 道（' + extra + '）'
+        + (r.warnings.length ? '，' + r.warnings.length + ' 条已自动规整' : ''));
+    } catch (e) {
+      toast('docx 生成失败：' + e.message, true);
+    }
+  }
+
   // ---------------- 面板
   function render() {
     injectCss();
@@ -545,7 +905,12 @@
       + '</div>'
       + '<div class="' + P + '-meta">浏览器本地存了 <b>' + state.bank.length + '</b> 道题</div>'
       + '<div class="' + P + '-act" style="margin-top:7px">'
-      + '<button id="' + P + '-exp">导出</button>'
+      + '<div class="' + P + '-expwrap" id="' + P + '-expwrap">'
+      + '<button id="' + P + '-exp">导出 ▾</button>'
+      + '<div class="' + P + '-menu" id="' + P + '-expmenu">'
+      + '<button data-k="json"><b>JSON</b><small>整个题库 · 给「本地优先」用</small></button>'
+      + '<button data-k="docx"><b>DOCX</b><small>本次抓取的题 · 导入 study-hub</small></button>'
+      + '</div></div>'
       + '<button id="' + P + '-imp">导入</button>'
       + '<button id="' + P + '-clr">清空</button>'
       + '</div></div>';
@@ -557,13 +922,22 @@
       b.onclick = function () { setMode(b.getAttribute('data-m')); };
     });
 
-    card.querySelector('#' + P + '-exp').onclick = function () {
-      var blob = new Blob([JSON.stringify(state.bank, null, 2)], { type: 'application/json' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'OCS题库_' + new Date().toISOString().slice(0, 10) + '.json';
-      a.click();
+    // 导出：鼠标悬浮展开，点按钮也能展开（触屏）
+    var expWrap = card.querySelector('#' + P + '-expwrap');
+    var expBtn = card.querySelector('#' + P + '-exp');
+    expBtn.onclick = function (e) {
+      e.stopPropagation();
+      expWrap.classList.toggle('open');
     };
+    expWrap.querySelectorAll('button[data-k]').forEach(function (b) {
+      b.onclick = function (e) {
+        e.stopPropagation();
+        expWrap.classList.remove('open');
+        if (b.getAttribute('data-k') === 'json') exportJson();
+        else exportDocx();
+      };
+    });
+    expWrap.onmouseleave = function () { expWrap.classList.remove('open'); };
 
     card.querySelector('#' + P + '-imp').onclick = function () {
       var inp = document.createElement('input');
