@@ -1163,20 +1163,26 @@ font-family:ui-monospace,Consolas,monospace;resize:vertical;line-height:1.55;col
 .tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:4px;background:#f1f1f1;
 color:#666;margin-left:6px;font-weight:400}
 .tag.v{background:#e7f6ee;color:#0f7b4f}
+.console-tabs{position:sticky;top:0;z-index:5;padding:8px 0;background:#fafafa;margin-bottom:16px}
+.console-rail{position:relative;isolation:isolate;display:flex;max-width:380px;padding:4px;border-radius:14px;background:#edeff0}
+.console-rail [data-thumb]{position:absolute;z-index:-1;inset:4px auto 4px 0;background:#fff;border-radius:11px;pointer-events:none}
+.console-rail button{width:50%;min-height:44px;background:transparent;color:#536060;padding:6px 10px}
+.console-rail button[aria-selected=true]{color:#183e32;font-weight:700}
+.console-rail button:active{transform:scale(.97)}
+.console-rail button:focus-visible{outline:none;text-decoration:underline 2px;text-underline-offset:5px}
+#library-search{max-width:100%;padding:8px;border:1px solid #d7d7d7;border-radius:8px}
+[role=tabpanel][hidden]{display:none}
+@media(prefers-reduced-motion:reduce){.console-rail button:active{transform:none}}
 </style></head><body>
 <h1>OCS AI 题库</h1>
 <div class="sub">服务运行中 · 模型 <code>__MODEL__</code> · <span id="health" class="ok">检查中…</span></div>
 
-<section class="card" id="local-library" aria-labelledby="library-title">
-<h2 id="library-title">本地作业题库</h2>
-<label>搜索科目或作业 <input id="library-search" type="search"></label>
-<p id="library-status" class="hint" role="status"></p>
-<div id="library-list"></div>
-<details><summary>历史题库（未分作业）</summary><div id="library-history"></div>
-<button type="button" id="library-history-more" class="ghost">加载历史题目</button></details>
-</section>
-<script src="/library.js" defer></script>
-
+<nav class="console-tabs" aria-label="OCS 页面"><div class="console-rail" role="tablist" aria-label="OCS 页面">
+<span data-thumb aria-hidden="true"></span>
+<button type="button" role="tab" data-tab="setup" id="ocs-setup" aria-controls="setup" aria-selected="true">安装与设置</button>
+<button type="button" role="tab" data-tab="local-library" id="ocs-library" aria-controls="local-library" aria-selected="false" tabindex="-1">本地题库</button>
+</div></nav>
+<main id="setup" role="tabpanel" aria-labelledby="ocs-setup">
 <h2>第 0 步｜大模型 API key <span id="keyBadge"></span></h2>
 
 <div class="card" id="keyCard">
@@ -1241,7 +1247,21 @@ color:#666;margin-left:6px;font-weight:400}
 <div class="hint">切换立即生效，不用重启服务，也不需要改动 OCS 里的题库配置 —— 路由在本地服务这一层做。</div>
 </div>
 
-<h2>本地题库</h2>
+<h2>运行状态</h2>
+<div class="sub" style="margin-bottom:10px">账户余额　<span id="balance">查询中…</span></div>
+<table id="stats"><tr><td>加载中…</td><td></td></tr></table>
+
+</main>
+<section id="local-library" role="tabpanel" aria-labelledby="ocs-library" hidden>
+<section class="card" id="assignment-archive" aria-labelledby="library-title">
+<h2 id="library-title">本地作业题库</h2>
+<label>搜索科目或作业 <input id="library-search" type="search"></label>
+<p id="library-status" class="hint" role="status"></p>
+<div id="library-list"></div>
+<details><summary>历史题库（未分作业）</summary><div id="library-history"></div>
+<button type="button" id="library-history-more" class="ghost">加载历史题目</button></details>
+</section>
+<h2>答题索引</h2>
 <div class="card">
 <table id="bankStats"><tr><td>加载中…</td><td></td></tr></table>
 <div style="display:flex;gap:8px;margin-top:14px">
@@ -1263,9 +1283,9 @@ color:#666;margin-left:6px;font-weight:400}
 <div id="bankList" class="banklist"></div>
 </div>
 
-<h2>运行状态</h2>
-<div class="sub" style="margin-bottom:10px">账户余额　<span id="balance">查询中…</span></div>
-<table id="stats"><tr><td>加载中…</td><td></td></tr></table>
+</section>
+<script src="/elastic-tabs.js" defer></script>
+<script src="/library.js" defer></script>
 
 <script>
 function copyCfg(btn){
@@ -1684,8 +1704,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             html = INDEX_HTML.replace("__MODEL__", str(CFG.get("llm", {}).get("model", "-")))
             return self._send(200, html, "text/html; charset=utf-8")
-        if path == "/library.js":
-            with open(os.path.join(BASE_DIR, "library.js"), encoding="utf-8") as source:
+        if path in ("/library.js", "/elastic-tabs.js"):
+            with open(os.path.join(BASE_DIR, path[1:]), encoding="utf-8") as source:
                 return self._send(200, source.read(), "text/javascript; charset=utf-8")
         if path.startswith("/library/"):
             return self._library(path, p)

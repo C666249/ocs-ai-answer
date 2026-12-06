@@ -67,9 +67,13 @@ class ArchiveTest(unittest.TestCase):
                 base = 'http://127.0.0.1:%d' % http.server_port
                 endpoint = base + '/library/assignments'
                 with urlopen(base + '/', timeout=3) as response:
-                    self.assertIn('id="local-library"', response.read().decode())
+                    page = response.read().decode()
+                    self.assertIn('id="local-library" role="tabpanel"', page)
+                    self.assertIn('id="setup" role="tabpanel"', page)
                 with urlopen(base + '/library.js', timeout=3) as response:
                     self.assertIn('assignments', response.read().decode())
+                with urlopen(base + '/elastic-tabs.js', timeout=3) as response:
+                    self.assertIn('function elasticTabs', response.read().decode())
                 body = json.dumps({'assignment': {'course': '课', 'title': '作业'}, 'items': [self.item]}).encode()
                 headers = {'Content-Type': 'application/json', 'X-OCS-Archive': '1'}
                 with urlopen(Request(endpoint, body, headers), timeout=3) as response:

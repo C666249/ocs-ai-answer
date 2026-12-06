@@ -1,4 +1,33 @@
 (() => {
+  const rail = document.querySelector('.console-rail');
+  const selectThumb = elasticTabs(rail);
+  const tabs = [...rail.querySelectorAll('[data-tab]')];
+  let active;
+  function showTab(key, push = false) {
+    if (key === active) return;
+    const previous = active;
+    active = key;
+    if (push) history.pushState(null, '', `#${key}`);
+    for (const tab of tabs) {
+      const visible = tab.dataset.tab === key;
+      document.getElementById(tab.dataset.tab).hidden = !visible;
+      tab.tabIndex = visible ? 0 : -1;
+    }
+    selectThumb(key);
+    window.scrollTo(0, 0);
+    if (previous && key === 'local-library') refresh();
+  }
+  const syncTab = () => showTab(location.hash === '#local-library' ? 'local-library' : 'setup');
+  for (const tab of tabs) tab.addEventListener('click', () => showTab(tab.dataset.tab, true));
+  rail.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const key = event.key === 'Home' ? 'setup' : event.key === 'End' ? 'local-library' : active === 'setup' ? 'local-library' : 'setup';
+    showTab(key, true);
+    tabs.find(tab => tab.dataset.tab === key).focus();
+  });
+  window.addEventListener('hashchange', syncTab);
+  syncTab();
   const byId = id => document.getElementById(`library-${id}`);
   const status = byId('status');
   const list = byId('list');
