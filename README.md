@@ -13,8 +13,10 @@
 1. 到 **Releases** 下载 `OCS-AI-full.zip`，解压到固定位置，例如 `D:\OCS-AI`
 2. 双击 `1-双击启动.bat`，黑窗口不要关
 3. 浏览器打开 `http://127.0.0.1:8321`
-4. 页面最上方「**第 0 步｜填大模型 API key**」里粘贴你的 key，点「保存并启用」——立即生效，不用改文件、不用重启
+4. 页面最上方「**第 0 步｜大模型 API key**」里粘贴你的 key，点「保存并启用」——立即生效，不用改文件、不用重启
 5. 同一页面按提示点两个按钮装脚本（需要先装 ScriptCat 脚本猫扩展）
+
+key **只填这一次**：保存后页面变成绿色「✓ 已配置」，输入框自动收起；以后每次启动直接就是这个打勾状态，要换 key 才点「换一个 key」。
 
 没填 key 时服务处于 **mock 模式**：链路能通，但不产出真答案，页面会红字提示。
 
@@ -23,12 +25,39 @@
 ## 目录
 
 ```
-1-双击启动.bat            启动器（CRLF 换行，cmd 才能正确解析）
-server.py                 本地服务：路由、题库匹配、选项重映射、缓存
-OCS题库助手.user.js        抓答案 + 切换答题路线
-ocs-题库配置.json          要粘进 OCS 面板的题库配置
-tools/export_bank_text.py 把题库导出成人能读的 txt（核对答案原文）
-config.example.json       配置模板（key 留空）
+1-双击启动.bat                     启动器（CRLF 换行，cmd 才能正确解析）
+server.py                          本地服务：路由、题库匹配、选项重映射、缓存
+OCS题库助手.user.js                 抓答案 + 切换答题路线 + 导出 JSON / DOCX
+ocs-题库配置.json                   要粘进 OCS 面板的题库配置
+docs/STUDY-HUB-DOCX-SPEC.md        可导入 docx 的格式规范（给 AI 看的转换标准）
+tools/export_bank_text.py          把题库导出成人能读的 txt（核对答案原文）
+tools/json_to_studyhub_docx.py     题库 JSON → study-hub 可导入 docx
+tools/validate_studyhub_docx.py    用 study-hub 真实插件验证 docx 能不能导入
+tools/test_docx_js.js              抽出脚本里的 docx 生成代码做离线验证
+config.example.json                配置模板（key 留空）
+```
+
+## 导出：JSON 与 DOCX
+
+题库助手面板的「导出 ▾」是两个入口：
+
+| 出口 | 内容 | 用途 |
+|---|---|---|
+| **JSON** | 整个题库 | 给本服务的「本地优先」路线用，也可换电脑带走 |
+| **DOCX** | **本次抓取**那一批题（没抓过则退化为整库） | 导入 [study-hub] 刷题/复习 |
+
+DOCX 在浏览器里现场生成（手写 zip，不依赖任何外部库），格式严格对齐 study-hub 的
+`tools/plugins/exam.py`，实测 194 道题 **194/194** 被它解析、答案零偏差。
+
+**为什么还要一份规范**：study-hub 的导入靠正则，版式差一点就「整份 0 道题」。
+所以仓库里放了 `docs/STUDY-HUB-DOCX-SPEC.md`——把这套格式写成可执行的规则，
+以后你有别的 Word/PDF 想导入，把那份文档连同原文一起发给任何 AI，它就能产出合规文件。
+
+自检两条命令：
+
+```bat
+runtime\python.exe tools\json_to_studyhub_docx.py 题库.json -o 作业.docx
+runtime\python.exe tools\validate_studyhub_docx.py 作业.docx
 ```
 
 ## 两条路线

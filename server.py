@@ -1131,6 +1131,20 @@ td:last-child{text-align:right;color:#1a1a1a;font-variant-numeric:tabular-nums}
 .warn{background:#fffbe6;border:1px solid #ffe58f;border-radius:8px;padding:11px 14px;
 font-size:12.5px;color:#7a5c00;margin-top:12px;line-height:1.6}
 .ok{color:#0f7b4f}
+/* 第 0 步：key 已配置的打勾状态 */
+#keyDone{display:none;align-items:center;gap:14px}
+#keyDone.on{display:flex}
+#keyDone .txt{font-size:13.5px;color:#1a1a1a;line-height:1.75;min-width:0}
+#keyDone .txt b{font-weight:600}
+#keyDone code{background:#f5f5f5;border-radius:4px;padding:1px 5px}
+.chk{width:46px;height:46px;flex:0 0 auto}
+.chk circle{fill:none;stroke:#12b76a;stroke-width:2.4;stroke-dasharray:126;stroke-dashoffset:126}
+.chk path{fill:none;stroke:#12b76a;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round;
+stroke-dasharray:36;stroke-dashoffset:36}
+.chk.done circle,.chk.done path{stroke-dashoffset:0}
+.chk.play circle{animation:chkDraw .5s ease-out forwards}
+.chk.play path{animation:chkDraw .38s .34s ease-out forwards}
+@keyframes chkDraw{to{stroke-dashoffset:0}}
 h2{font-size:14px;font-weight:600;margin:26px 0 8px;color:#333}
 .modes{display:flex;gap:8px;flex-wrap:wrap}
 .modes button{background:#fff;color:#1a1a1a;border:1px solid #d9d9d9}
@@ -1148,17 +1162,31 @@ color:#666;margin-left:6px;font-weight:400}
 <h1>OCS AI 题库</h1>
 <div class="sub">服务运行中 · 模型 <code>__MODEL__</code> · <span id="health" class="ok">检查中…</span></div>
 
-<h2>第 0 步｜填大模型 API key</h2>
+<h2>第 0 步｜大模型 API key <span id="keyBadge"></span></h2>
 
 <div class="card" id="keyCard">
-<div class="ttl">在这里填 key，保存后立即生效</div>
-<div class="desc">到 <code>platform.deepseek.com</code> 创建 key，复制粘贴到下面。key 只写进这台电脑的 <code>config.json</code>，不会上传到任何地方、也不会进 Git 仓库。换电脑时只需要在这里重填一次。</div>
+<div id="keyDone">
+  <svg class="chk" viewBox="0 0 48 48" aria-hidden="true">
+    <circle cx="24" cy="24" r="20"></circle>
+    <path d="M14 24.5 L21.5 32 L34.5 17"></path>
+  </svg>
+  <div class="txt">
+    <b>API key 已配置，以后不用再填</b><br>
+    <span id="keyMask">—</span>
+    <div style="margin-top:10px"><button class="ghost" onclick="showKeyForm()">换一个 key</button></div>
+  </div>
+</div>
+<div id="keyForm">
+<div class="ttl">第一次用才需要填，保存后立即生效</div>
+<div class="desc">到 <code>platform.deepseek.com</code> 创建 key，复制粘贴到下面。key 只写进这台电脑的 <code>config.json</code>，不会上传到任何地方、也不会进 Git 仓库。填过一次就记住了，以后双击启动会自动读取。</div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
 <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..."
  style="flex:1;min-width:260px;border:1px solid #d9d9d9;border-radius:8px;padding:9px 12px;font-size:13px;font-family:ui-monospace,Consolas,monospace;color:#1a1a1a">
 <button onclick="saveKey(this)">保存并启用</button>
+<button class="ghost" id="keyCancel" onclick="hideKeyForm()" style="display:none">取消</button>
 </div>
 <div class="hint" id="keyMsg">读取中…</div>
+</div>
 </div>
 
 <h2>三步开始</h2>
@@ -1251,17 +1279,47 @@ function loadBalance(){
     el.textContent = d.ok ? ('¥'+d.total+'（充值 ¥'+d.topped_up+' / 赠送 ¥'+d.granted+'）') : (d.msg||'余额查询失败');
   });
 }
+function showKeyForm(){
+  document.getElementById('keyDone').classList.remove('on');
+  document.getElementById('keyForm').style.display='';
+  document.getElementById('keyCancel').style.display='';
+  document.getElementById('keyInput').value='';
+  document.getElementById('keyInput').focus();
+}
+function hideKeyForm(){
+  document.getElementById('keyForm').style.display='none';
+  document.getElementById('keyCancel').style.display='none';
+  document.getElementById('keyDone').classList.add('on');
+}
+function renderKeyState(d, play){
+  const done=document.getElementById('keyDone'),
+        form=document.getElementById('keyForm'),
+        chk=document.querySelector('#keyDone .chk'),
+        badge=document.getElementById('keyBadge');
+  if(!d||!d.has_key){
+    done.classList.remove('on');
+    form.style.display='';
+    document.getElementById('keyCancel').style.display='none';
+    badge.textContent='';
+    return;
+  }
+  document.getElementById('keyMask').innerHTML='<code>'+d.api_key+'</code> · 模型 <code>'+d.model+'</code>'
+    + (d.mock?' · <span style="color:#c00">当前是 mock 模式，不会真的调用模型</span>':' · <span class="ok">已启用</span>');
+  badge.innerHTML='<span class="ok" style="font-weight:400;font-size:12px">✓ 已配置</span>';
+  form.style.display='none';
+  done.classList.add('on');
+  /* 保存成功时播放一次描边打勾动画；平时打开页面直接用已画好的勾 */
+  chk.classList.remove('play','done');
+  if(play){ void chk.getBoundingClientRect(); chk.classList.add('play'); }
+  else { chk.classList.add('done'); }
+}
 function loadSettings(){
-  const m=document.getElementById('keyMsg');
   fetch('/settings').then(r=>r.json()).then(d=>{
-    if(d.has_key){
-      m.innerHTML='当前已保存 <code>'+d.api_key+'</code> · 模型 <code>'+d.model+'</code>'
-        + (d.mock?' · <span style="color:#c00">但当前处于 mock 模式</span>':' · <span class="ok">已启用</span>')
-        + '<br>要换 key 直接在下面粘新的覆盖，不用改文件。';
-    } else {
-      m.innerHTML='<span style="color:#c00">还没填 key</span> —— 现在处于 mock 模式：能通链路、不出真答案。填好保存即可。';
+    renderKeyState(d,false);
+    if(!d.has_key){
+      document.getElementById('keyMsg').innerHTML='<span style="color:#c00">还没填 key</span> —— 现在处于 mock 模式：能通链路、不出真答案。填好保存即可，只需填这一次。';
     }
-  }).catch(()=>{ m.textContent='读取设置失败，刷新页面重试'; });
+  }).catch(()=>{ const m=document.getElementById('keyMsg'); if(m) m.textContent='读取设置失败，刷新页面重试'; });
 }
 function saveKey(btn){
   const el=document.getElementById('keyInput');
@@ -1273,8 +1331,9 @@ function saveKey(btn){
       body:JSON.stringify({api_key:v})})
    .then(r=>r.json()).then(d=>{
      if(d.ok){
-       m.innerHTML='<span class="ok">✓ '+d.msg+'</span> 当前：<code>'+d.api_key+'</code>';
        el.value='';
+       fetch('/settings').then(r=>r.json()).then(s=>renderKeyState(s,true))
+         .catch(()=>renderKeyState({has_key:true,api_key:d.api_key,model:'',mock:d.mock},true));
        loadHealth(); loadBalance();
      } else {
        m.innerHTML='<span style="color:#c00">'+d.msg+'</span>';
