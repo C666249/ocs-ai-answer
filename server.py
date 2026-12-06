@@ -37,9 +37,12 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# The Windows embedded runtime's ._pth file excludes the launcher directory.
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 from bank_archive import AssignmentArchive
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 CACHE_DB = os.path.join(DATA_DIR, "cache.db")

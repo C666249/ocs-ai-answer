@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 import json
+import subprocess
+import sys
 from pathlib import Path
 from threading import Thread
 from urllib.error import HTTPError
@@ -9,6 +11,14 @@ from unittest.mock import patch
 
 from bank_archive import AssignmentArchive
 import server
+
+
+class LauncherTest(unittest.TestCase):
+    def test_server_starts_with_an_isolated_python_path(self):
+        result = subprocess.run([sys.executable, '-I', server.__file__, '--help'],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertIn(b'--no-browser', result.stdout)
 
 
 class ArchiveTest(unittest.TestCase):
